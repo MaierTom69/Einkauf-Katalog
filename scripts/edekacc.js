@@ -1,37 +1,33 @@
-// Edeka C+C Südbayern (Markt Neuötting): findet die Flugblatt-PDFs ("Aktuell" + "Demnächst")
-// und lädt sie nach <zielordner>.  Aufruf: node edekacc.js <zielordner>
-// Danach: pdftoppm -r 70 -png <pdf> seite  -> Seiten ansehen. Im Flugblatt stehen Netto- und "brutto"-Preise.
-const { chromium } = require('playwright');
+// Edeka C+C Südbayern (Markt Neuötting): Flugblatt-PDFs der Reiter „Aktuell“ und „Demnächst“ laden.
+// Die Angebotsseite enthält alle Prospekte als Daten (<cmp-brochure-preview data-config='{…}'>): Titel, validFrom/validTo
+// und downloadLink. Kein Browser nötig (der Download-Knopf löst auf manchen Servern keinen Download aus).
+// Aufruf: node edekacc.js <zielordner>  -> JSON: [{tab, titel, gueltig, url, datei}]
+// Danach: edekacc_angebote.py liest die Angebote aus der Textebene der PDFs.
 const fs = require('fs');
 const path = require('path');
-(async () => {
-  const dir = process.argv[2] || '.';
-  fs.mkdirSync(dir, { recursive: true });
-  const b = await chromium.launch();
-  const ctx = await b.newContext({ locale: 'de-DE', acceptDownloads: true });
-  const p = await ctx.newPage();
-  await p.goto('https://edekacc.de/standorte/neuoetting', { waitUntil: 'networkidle', timeout: 60000 });
-  await p.goto('https://edekacc.de/angebote-suedbayern', { waitUntil: 'networkidle', timeout: 60000 });
-  const out = [];
-  for (const tab of ['Aktuell', 'Demnächst']) {
-    await p.getByText(tab, { exact: true }).first().click().catch(() => {});
-    await p.waitForTimeout(2000);
-    const btns = p.locator('a:visible, button:visible').filter({ hasText: /^Download$/ });
-    const n = await btns.count();
-    for (let k = 0; k < n; k++) {
-      // kleinster Vorfahr, der "Gültigkeit" enthält = die Prospekt-Kachel
-      const card = await btns.nth(k).evaluate((el) => { let x = el; while (x && !(x.innerText || '').includes('Gültigkeit')) x = x.parentElement; return x ? x.innerText : ''; });
-      const href = await btns.nth(k).evaluate((el) => el.href || el.getAttribute('data-href') || '').catch(() => '');
-      const [dl] = await Promise.all([p.waitForEvent('download', { timeout: 30000 }).catch(() => null), btns.nth(k).click().catch(() => {})]);
-      const url = dl ? dl.url() : (/\.pdf/i.test(href) ? href : '');
-      if (!url) { console.error('Edeka C+C: kein Download für', card.split('\n')[0]); continue; }
-      const lines = card.split('\n').map((s) => s.trim()).filter(Boolean);
+const { execFileSync } = require('child_process');
+
+const BASE = 'https://edekacc.de';
+const curl = (args) => execFileSync('curl', ['-sfL', '--retry', '3', '-A', 'Mozilla/5.0', ...args], { maxBuffer: 50e6 });
+const de = (s) => { const m = String(s || '').match(/(\d{4})-(\d\d)-(\d\d)/); return m ? `${m[3]}.${m[2]}.${m[1]}` : ''; };
+
+const dir = process.argv[2] || '.';
+fs.mkdirSync(dir, { recursive: true });
+const html = curl([`${BASE}/angebote-suedbayern`]).toString();
+const unesc = (s) => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+const out = [];
+for (const m of html.matchAll(/<cmp-brochure-preview[^>]*data-config='([^']*)'/g)) {
+  let cfg; try { cfg = JSON.parse(unesc(m[1])); } catch (e) { continue; }
+  for (const tab of cfg.tabs || []) {
+    if (!/aktuell|demnächst/i.test(tab.title || '')) continue;
+    for (const e of tab.entries || []) {
+      if (!e.downloadLink) continue;
+      const url = new URL(e.downloadLink, BASE).href;
       const file = path.join(dir, path.basename(decodeURIComponent(url.split('?')[0])));
-      if (dl) await dl.saveAs(file);
-      else require('child_process').execFileSync('curl', ['-sfL', '-o', file, url]);  // Ersatzweg: PDF direkt laden
-      out.push({ tab, titel: lines[0], gueltig: lines[lines.indexOf('Gültigkeit:') + 1], url, datei: file });
+      try { if (!fs.existsSync(file)) fs.writeFileSync(file, curl([url])); } catch (err) { console.error('Edeka C+C: Download fehlgeschlagen', e.title); continue; }
+      out.push({ tab: tab.title, titel: String(e.title || '').replace(/\s+/g, ' ').trim(), gueltig: `${de(e.validFrom)} - ${de(e.validTo)}`, url, datei: file });
     }
   }
-  console.log(JSON.stringify(out, null, 1));
-  await b.close();
-})();
+}
+if (!out.length) console.error('Edeka C+C: keine Prospekte gefunden (Seitenaufbau geändert?)');
+console.log(JSON.stringify(out, null, 1));
