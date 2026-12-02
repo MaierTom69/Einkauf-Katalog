@@ -21,12 +21,15 @@ const path = require('path');
     for (let k = 0; k < n; k++) {
       // kleinster Vorfahr, der "Gültigkeit" enthält = die Prospekt-Kachel
       const card = await btns.nth(k).evaluate((el) => { let x = el; while (x && !(x.innerText || '').includes('Gültigkeit')) x = x.parentElement; return x ? x.innerText : ''; });
-      const [dl] = await Promise.all([p.waitForEvent('download', { timeout: 8000 }).catch(() => null), btns.nth(k).click().catch(() => {})]);
-      if (!dl) continue;
+      const href = await btns.nth(k).evaluate((el) => el.href || el.getAttribute('data-href') || '').catch(() => '');
+      const [dl] = await Promise.all([p.waitForEvent('download', { timeout: 30000 }).catch(() => null), btns.nth(k).click().catch(() => {})]);
+      const url = dl ? dl.url() : (/\.pdf/i.test(href) ? href : '');
+      if (!url) { console.error('Edeka C+C: kein Download für', card.split('\n')[0]); continue; }
       const lines = card.split('\n').map((s) => s.trim()).filter(Boolean);
-      const file = path.join(dir, path.basename(decodeURIComponent(dl.url())));
-      await dl.saveAs(file);
-      out.push({ tab, titel: lines[0], gueltig: lines[lines.indexOf('Gültigkeit:') + 1], url: dl.url(), datei: file });
+      const file = path.join(dir, path.basename(decodeURIComponent(url.split('?')[0])));
+      if (dl) await dl.saveAs(file);
+      else require('child_process').execFileSync('curl', ['-sfL', '-o', file, url]);  // Ersatzweg: PDF direkt laden
+      out.push({ tab, titel: lines[0], gueltig: lines[lines.indexOf('Gültigkeit:') + 1], url, datei: file });
     }
   }
   console.log(JSON.stringify(out, null, 1));
