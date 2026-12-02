@@ -1,0 +1,59 @@
+name: Angebotskatalog erneuern
+
+on:
+  schedule:
+    - cron: '47 4 * * *'   # täglich 05:47 UTC = 06:47 Winterzeit / 07:47 Sommerzeit
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: katalog
+  cancel-in-progress: false
+
+jobs:
+  katalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Werkzeuge installieren
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q tesseract-ocr tesseract-ocr-deu poppler-utils
+          pip install --quiet numpy scipy pillow
+          cd scripts && npm init -y >/dev/null && npm install --silent playwright@1.49.1
+          npx playwright install --with-deps chromium
+
+      - name: Katalog sammeln
+        env:
+          TZ: Europe/Berlin
+        run: |
+          cd scripts
+          node katalog.js "$RUNNER_TEMP/katalog.json" "$RUNNER_TEMP/kwork" 2> "$RUNNER_TEMP/katalog.log" || true
+          grep -v "Syntax Warning" "$RUNNER_TEMP/katalog.log" | tail -40
+          node -e '
+            const k = require(process.env.RUNNER_TEMP + "/katalog.json");
+            const z = {}; for (const o of k.a) z[o.m] = (z[o.m] || 0) + 1;
+            console.log("Angebote je Markt:", JSON.stringify(z));
+            const leer = ["Aldi Süd","Lidl","Kaufland","Rewe","Edeka","Penny","Norma","Globus","Metro AT","Metro","Edeka C+C"].filter((m) => !z[m]);
+            if (leer.length) console.log("::warning::Keine Angebote von: " + leer.join(", "));
+            if (k.a.length < 1000) { console.log("::error::Zu wenige Angebote (" + k.a.length + ") – Katalog wird nicht ersetzt"); process.exit(1); }
+          '
+
+      - name: In Zweig „katalog“ hochladen
+        run: |
+          git config user.name "katalog-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --depth 1 origin katalog
+          git checkout -q -B katalog origin/katalog
+          cp "$RUNNER_TEMP/katalog.json" katalog.json
+          git add katalog.json
+          git commit -q --amend -m "Katalog $(date -u +%Y-%m-%d)"
+          git push -q --force origin katalog
