@@ -44,7 +44,35 @@ async function marktguru(a) {
       if (got.size === last) still++; else { still = 0; last = got.size; }
     }
     p.off('response', h);
+    // Die Marktseite zeigt nicht alle Angebote (Rewe 06.12.: 238 von 279, De Cecco fehlte).
+    // Daher zusätzlich jeden aktuellen/kommenden Prospekt Seite für Seite öffnen und dessen Angebote mitnehmen.
+    try {
+      let lf = null;
+      const hl = async (r) => { if (r.url().includes(`/retailer/${slug}/leaflets`)) { try { lf = await r.json(); } catch (e) {} } };
+      const kenn = name.split(' ')[0].toLowerCase();
+      const ho = async (r) => {
+        if (!/api\/v1\/offers(\?|$)/.test(r.url())) return;
+        try { for (const o of (await r.json()).results || []) if ((o.advertisers || []).some((x) => (x.name || '').toLowerCase().includes(kenn)) && !got.has(o.id)) got.set(o.id, o); } catch (e) {}
+      };
+      p.on('response', hl);
+      await p.goto(`https://www.marktguru.de/rp/${slug}-prospekte`, { waitUntil: 'networkidle', timeout: 60000 }).catch(() => {});
+      p.off('response', hl);
+      const jetzt = new Date().toISOString();
+      const aktuell = ((lf && lf.results) || []).filter((l) => l.validTo >= jetzt && l.mainLeafletId).slice(0, 6);
+      p.on('response', ho);
+      const vorher = got.size; const t1 = Date.now();
+      for (const l of aktuell) {
+        for (let n = 1; n <= Math.min(l.pageCount || 1, 80) && Date.now() - t1 < 600e3; n++) {
+          await p.goto(`https://www.marktguru.de/leaflets/${l.mainLeafletId}/page/${n}`, { waitUntil: 'networkidle', timeout: 30000 }).catch(() => {});
+        }
+      }
+      p.off('response', ho);
+      console.error(name, 'Prospekte', aktuell.length, '+', got.size - vorher);
+    } catch (e) { console.error(name, 'Prospekt-Fehler', e.message); }
     for (const o of got.values()) {
+      const vd = (o.validityDates || [])[0] || {};
+      if (!o.validFrom) o.validFrom = vd.from;
+      if (!o.validTo) o.validTo = vd.to;
       a.push({
         m: name, b: (o.brand && o.brand.name) || '', p: (o.product && o.product.name) || '', d: o.description || '',
         pr: o.price, st: o.oldPrice ? eur(o.oldPrice) : '', gp: o.referencePrice && o.unit ? `${eur(o.referencePrice)} €/${o.unit.shortName}` : '',
