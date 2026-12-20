@@ -2,7 +2,11 @@ name: Angebotskatalog erneuern
 
 on:
   schedule:
-    - cron: '47 4 * * *'   # täglich 05:47 UTC = 06:47 Winterzeit / 07:47 Sommerzeit
+    # GitHub startet geplante Läufe oft Stunden zu spät (Dez. 2026: 5–17 h).
+    # Deshalb zwei Termine; die Claude-Aktualisierung (So/Mi) startet bei veraltetem
+    # Katalog zusätzlich selbst einen Lauf (workflow_dispatch).
+    - cron: '47 4 * * *'    # 04:47 UTC = 05:47 Winterzeit / 06:47 Sommerzeit
+    - cron: '17 17 * * *'   # 17:17 UTC = 18:17 Winterzeit / 19:17 Sommerzeit
   workflow_dispatch:
 
 permissions:
