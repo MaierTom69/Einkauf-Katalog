@@ -42,6 +42,7 @@ jobs:
           cd scripts
           node katalog.js "$RUNNER_TEMP/katalog.json" "$RUNNER_TEMP/kwork" 2> "$RUNNER_TEMP/katalog.log" || true
           grep -v "Syntax Warning" "$RUNNER_TEMP/katalog.log" | tail -40
+          echo "--- Fehlermeldungen ---"; grep -i -E "fehler|fehlgeschlagen|error" "$RUNNER_TEMP/katalog.log" | grep -v "Syntax Warning" | head -20 || true
           node -e '
             const k = require(process.env.RUNNER_TEMP + "/katalog.json");
             const z = {}; for (const o of k.a) z[o.m] = (z[o.m] || 0) + 1;
@@ -57,6 +58,18 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch --depth 1 origin katalog
           git checkout -q -B katalog origin/katalog
+          # Fällt ein Markt aus, dessen noch gültige Angebote aus dem bisherigen Katalog übernehmen
+          node -e '
+            const fs = require("fs");
+            const neu = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/katalog.json"));
+            let alt = { a: [] }; try { alt = JSON.parse(fs.readFileSync("katalog.json")); } catch (e) {}
+            const heute = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Berlin" });
+            const da = new Set(neu.a.map((o) => o.m));
+            const zu = {};
+            for (const o of alt.a) if (!da.has(o.m) && (!o.bis || o.bis >= heute)) { neu.a.push(o); zu[o.m] = (zu[o.m] || 0) + 1; }
+            for (const m in zu) console.log("::warning::" + m + " fehlte – " + zu[m] + " noch gültige Angebote aus dem bisherigen Katalog übernommen");
+            fs.writeFileSync(process.env.RUNNER_TEMP + "/katalog.json", JSON.stringify(neu));
+          '
           cp "$RUNNER_TEMP/katalog.json" katalog.json
           git add katalog.json
           git commit -q --amend -m "Katalog $(date -u +%Y-%m-%d)"

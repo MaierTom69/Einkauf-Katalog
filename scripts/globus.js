@@ -13,7 +13,9 @@ const clean = (s) => String(s || '').replace(/&#x([0-9a-f]+);/gi, (_, h) => Stri
   for (const url of URLS) {
     // curl statt fetch, weil curl den HTTPS-Proxy der Umgebung nutzt
     let d = null;
-    try { d = JSON.parse(require('child_process').execFileSync('curl', ['-sf', url], { maxBuffer: 50e6 }).toString()); } catch (e) { d = null; }
+    // Wiederholen: Beim Wochenwechsel (So) ist das Faltblatt kurz nicht abrufbar.
+    try { d = JSON.parse(require('child_process').execFileSync('curl', ['-sSf', '--retry', '4', '--retry-delay', '30', ...(url.includes('naechste') ? [] : ['--retry-all-errors']), '--max-time', '120', url], { maxBuffer: 50e6 }).toString()); }
+    catch (e) { d = null; if (!url.includes('naechste')) console.error('Globus: Abruf fehlgeschlagen', url, String(e.stderr || e.message).trim()); }
     if (!d || !d.pages) continue;
     for (const pg of d.pages) for (const a of pg.articles || []) {
       const dsp = clean(a.dsp);
